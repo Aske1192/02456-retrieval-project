@@ -1,14 +1,26 @@
 defaults:
   - _self_  # Hydra magic
   - dataset: fiqa
-  - retriever: tf_idf
+  - retriever: dpr
   - model: encoder
 
-device: cpu
+device: mps   # mps = Apple GPU. Use cpu or cuda on other machines.
 base_path: "."
 top_k: 10
+
+training:
+  num_epochs: 30
+  batch_size: 64            # more in-batch negatives. Random-guess loss is ln(batch_size) = 4.16
+  learning_rate: 3e-4
+  warmup_ratio: 0.1         # share of steps spent warming up the learning rate
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  temperature: 0.05         # for cosine similarity in the loss
+  max_train_examples: null  # e.g. 256 for an overfitting sanity check
+  evaluate: true            # set false to only train (e.g. during the sanity check)
+  save_weights: true        # saves encoder weights in the Hydra output folder
 
 # Keep Hydra in the current directory to ensure relative paths are correct
 hydra:
   run:
-    dir: "outputs/tf_idf/"  # Separate directory for evaluation outputs
+    dir: "outputs/${hydra:runtime.choices.retriever}/${now:%Y-%m-%d_%H-%M-%S}"  # one folder per run

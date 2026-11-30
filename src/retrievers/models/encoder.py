@@ -141,7 +141,7 @@ class FeedForward(torch.nn.Module):
 
 
 class EncoderLayer(torch.nn.Module):
-    def __init__(self, emb_dim, n_heads, feed_forward_dim):
+    def __init__(self, emb_dim, n_heads, feed_forward_dim, norm_first=False):
         super(EncoderLayer, self).__init__()
 
         self.attention = MultiHeadAttention(emb_dim, n_heads)
@@ -149,10 +149,20 @@ class EncoderLayer(torch.nn.Module):
         self.norm1 = nn.LayerNorm(emb_dim)
         self.norm2 = nn.LayerNorm(emb_dim)
 
+        # norm_first=True giver "pre-LN": layernorm kommer FØR attention/mlp i stedet for efter.
+        # Det er mere stabilt at træne fra bunden, fordi residual-vejen x + ... aldrig bliver normaliseret væk.
+        self.norm_first = norm_first
+
     def forward(self, x, mask=None):
         # x kommer med formen (B, N, emb_dim)
 
-        # Equation 12.13 fra prince
+        if self.norm_first:
+            # Pre-LN: x + MhSa(layernorm(x)), derefter x + mlp(layernorm(x))
+            x = x + self.attention(self.norm1(x), mask)
+            x = x + self.feed_forward(self.norm2(x))
+            return x
+
+        # Post-LN: Equation 12.13 fra prince
         # trin 1: x + MhSa(x)
         x = x + self.attention(x, mask)
 
@@ -180,6 +190,11 @@ class Embeddings(torch.nn.Module):
         # Vi opretter en lignende tabel men med en række for hver plads i teksten.
         self.position_embedding = nn.Embedding(max_len, emb_dim)
 
+        # nn.Embedding starter med N(0, 1), hvilket giver store vektorer fra start.
+        # Vi bruger std=0.02 ligesom BERT, så de første forward passes er mere rolige.
+        nn.init.normal_(self.token_embedding.weight, mean=0.0, std=0.02)
+        nn.init.normal_(self.position_embedding.weight, mean=0.0, std=0.02)
+
     def forward(self, token_ids):
         # Token_ids er (B, N)
 
@@ -199,7 +214,7 @@ class Embeddings(torch.nn.Module):
 
 
 class TransformerEncoder(nn.Module):
-    def __init__(self, vocab_size, max_len, n_layers, n_heads, emb_dim, feed_forward_dim, pooling_type="cls"):
+    def __init__(self, vocab_size, max_len, n_layers, n_heads, emb_dim, feed_forward_dim, pooling_type="cls", norm_first=False):
         super(TransformerEncoder, self).__init__()
 
         # opretter varibel for pooling type, kan enten være CLS, mean eller max
@@ -214,7 +229,10 @@ class TransformerEncoder(nn.Module):
         # Opretter encoder layers på forhånd, som hver især har sine egne vægte.
         # I hvert lager sørger encoder layer for at ordene snakker sammen gennem attention og bagefter evalure hver for sig i feedforward laget.
         # nn.ModuleList så PyTorch kan se og træne lagene, ligesom i Week 6.
-        self.layers = nn.ModuleList([EncoderLayer(emb_dim, n_heads, feed_forward_dim) for _ in range(n_layers)])
+        self.layers = nn.ModuleList([EncoderLayer(emb_dim, n_heads, feed_forward_dim, norm_first) for _ in range(n_layers)])
+
+        # Med pre-LN er outputtet fra sidste lag ikke normaliseret, så vi lægger én layernorm til sidst.
+        self.final_norm = nn.LayerNorm(emb_dim) if norm_first else nn.Identity()
 
     def pool(self, x, attention_mask=None):
 
@@ -268,5 +286,7 @@ class TransformerEncoder(nn.Module):
 
         for layer in self.layers:
             x = layer(x, attention_mask)
+
+        x = self.final_norm(x)
 
         return self.pool(x, attention_mask)
