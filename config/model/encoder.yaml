@@ -1,12 +1,9 @@
-pooling_type: 'mean' # mean | cls | max  (cls only makes sense with a pretrained model)
+pooling_type: 'cls' # mean | cls | max
 emb_dim: 128
 hidden_dim: 32
 n_heads: 4
 n_layers: 6
 feed_forward_dim: 768
 vocab_size: 30522
-max_len: 256        # max tokens per passage
-query_max_len: 64   # max tokens per query
-norm_first: true    # pre-LN (more stable from scratch). false = post-LN as in Prince eq. 12.13
-share_encoders: true # same encoder for queries and passages
+max_len: 256
 tokenizer_name: "bert-base-uncased"
