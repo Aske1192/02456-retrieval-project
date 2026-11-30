@@ -6,7 +6,7 @@ defaults:
 
 device: cpu
 base_path: "."
-top_k: 10
+top_k: 10 # best model should be tested with differen values of k, for example 1, 5, 10, 100
 
 # Keep Hydra in the current directory to ensure relative paths are correct
 hydra:
