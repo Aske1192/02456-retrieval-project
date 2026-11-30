@@ -14,6 +14,8 @@ class Trainer:
         num_epochs: int,
         learning_rate: float,
         device: torch.device,
+        epoch_end_callback=None,
+
     ):
         query_encoder.to(device)
         document_encoder.to(device)
@@ -59,4 +61,6 @@ class Trainer:
             # The average loss is the mean batch loss for that epoch.
             average_loss = total_loss / max(n_batches, 1)
             print(f"Epoch {epoch + 1}/{num_epochs}, loss: {average_loss:.4f}")
+            if epoch_end_callback is not None:
+                epoch_end_callback(epoch + 1, average_loss)
     
