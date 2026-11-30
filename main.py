@@ -1,6 +1,7 @@
 import hydra
 from src.data_utils.corpus import Corpus
 from src.retrievers.tf_idf import TFIDF
+from src.retrievers.bm25 import BM25
 from src.data_utils.query import Query
 from src.retrievers.utils import retrieveQueryAndGetRelevancies
 from src.evaluation.metrics import Evaluate
@@ -11,6 +12,40 @@ import torch
 
 from src.retrievers.dpr import DPR
 from src.training.trainer import Trainer
+
+def encode_passages(
+    encoder,
+    passage_texts,
+    tokenizer,
+    max_length,
+    device,
+    batch_size=32,
+):
+    encoder.eval()
+    embedding_batches = []
+
+    with torch.no_grad():
+        for start in range(0, len(passage_texts), batch_size):
+            passage_batch = passage_texts[start:start + batch_size]
+
+            tokens = tokenizer(
+                passage_batch,
+                max_length=max_length,
+                padding="max_length",
+                truncation=True,
+                return_tensors="pt",
+            )
+
+            passage_embeddings = encoder(
+                tokens["input_ids"].to(device),
+                tokens["attention_mask"].to(device),
+            )
+
+            embedding_batches.append(passage_embeddings.cpu())
+
+    return torch.cat(embedding_batches, dim=0)
+
+
 @hydra.main(config_path='config', config_name='fiqa_experiment.yaml', version_base=None)
 def main(cfg):
     ### Load a dataset
@@ -37,18 +72,18 @@ def main(cfg):
                         for idx in range(corpus.test.num_rows)
                     ]
     
-    ### Initialize TF-IDF class
-    #tf_idf = TFIDF(documents=corpus.all_documents)
+    ### Initialize BM25 class
+    #bm25 = TFIDF(documents=corpus.all_documents)
     
     ### Retrieve top-k relevant queries
-    #tfidf_train_relevancies = retrieveQueryAndGetRelevancies(tf_idf, train_queries, k=cfg.top_k)
-    #tfidf_val_relevancies = retrieveQueryAndGetRelevancies(tf_idf, val_queries, k=cfg.top_k)
-    #tfidf_test_relevancies = retrieveQueryAndGetRelevancies(tf_idf, test_queries, k=cfg.top_k)
+   # bm25_train_relevancies = retrieveQueryAndGetRelevancies(bm25, train_queries, k=cfg.top_k)
+    #bm25_val_relevancies = retrieveQueryAndGetRelevancies(bm25, val_queries, k=cfg.top_k)
+    #bm25_test_relevancies = retrieveQueryAndGetRelevancies(bm25, test_queries, k=cfg.top_k)
 
     ### Evaluate
-    #train_scores = Evaluate(tfidf_train_relevancies, train_queries)
-   # val_scores = Evaluate(tfidf_val_relevancies, val_queries)
-    #test_scores = Evaluate(tfidf_test_relevancies, test_queries)
+    #train_scores = Evaluate(bm25_train_relevancies, train_queries)
+    #val_scores = Evaluate(bm25_val_relevancies, val_queries)
+    #test_scores = Evaluate(bm25_test_relevancies, test_queries)
 
     #print(f'Train results: {train_scores}')
     #print(f'Val results: {val_scores}')
@@ -69,7 +104,7 @@ def main(cfg):
 
     train_loader = DataLoader(
         dpr_dataset,
-        batch_size=32,
+        batch_size=64,
         shuffle=True,
     )
 
@@ -80,6 +115,75 @@ def main(cfg):
     )
 
     device = torch.device(cfg.device)
+    
+    num_epochs = 20
+    validation_frequency = 5
+
+    passage_texts = [
+        document.GetText()
+        for document in dpr.index.GetDocuments()
+    ]
+
+    best_checkpoint_path = "best_dpr_checkpoint.pt"
+    best_validation_recall = {"value": -float("inf")}
+
+    def validate_after_epoch(epoch, train_loss):
+        if epoch % validation_frequency != 0 and epoch != num_epochs:
+            return
+
+        dpr.index.document_embeddings = encode_passages(
+            encoder=dpr.document_encoder,
+            passage_texts=passage_texts,
+            tokenizer=tokenizer,
+            max_length=cfg.model.max_len,
+            device=device,
+            batch_size=32,
+        )
+
+        validation_relevancies = retrieveQueryAndGetRelevancies(
+            dpr,
+            val_queries,
+            k=cfg.top_k,
+        )
+
+        validation_scores = Evaluate(
+            validation_relevancies,
+            val_queries,
+        )
+
+        print(
+            f"Epoch {epoch}: "
+            f"training loss: {train_loss:.4f}, "
+            f"validation scores: {validation_scores}"
+        )
+
+        validation_recall = validation_scores["Recall@k"]
+
+        if validation_recall > best_validation_recall["value"]:
+            best_validation_recall["value"] = validation_recall
+
+            torch.save(
+                {
+                    "epoch": epoch,
+                    "validation_scores": validation_scores,
+                    "query_encoder": {
+                        name: value.detach().cpu()
+                        for name, value
+                        in dpr.query_encoder.state_dict().items()
+                    },
+                    "document_encoder": {
+                        name: value.detach().cpu()
+                        for name, value
+                        in dpr.document_encoder.state_dict().items()
+                    },
+                },
+                best_checkpoint_path,
+            )
+
+            print(
+                f"Saved best checkpoint from epoch {epoch} "
+                f"with Recall@k={validation_recall:.4f}"
+            )
 
     # The trainer updates both encoders in place.
     trainer = Trainer()
@@ -87,9 +191,28 @@ def main(cfg):
         query_encoder=dpr.query_encoder,
         document_encoder=dpr.document_encoder,
         train_loader=train_loader,
-        num_epochs=3,
-        learning_rate=2e-4,
+        num_epochs=num_epochs,
+        epoch_end_callback=validate_after_epoch,
+        learning_rate=1e-4,
         device=device,
+    )
+
+    best_checkpoint = torch.load(
+        best_checkpoint_path,
+        map_location=device,
+    )
+
+    dpr.query_encoder.load_state_dict(
+        best_checkpoint["query_encoder"]
+    )
+
+    dpr.document_encoder.load_state_dict(
+        best_checkpoint["document_encoder"]
+    )
+
+    print(
+        f"Loaded epoch {best_checkpoint['epoch']} "
+        f"for final evaluation"
     )
 
     # Encode every indexed passage so DPR can score queries against them later.
@@ -102,7 +225,7 @@ def main(cfg):
     ]
 
     passage_embedding_batches = []
-    batch_size = 32
+    batch_size = 64
 
     with torch.no_grad():
         for start in range(0, len(passage_texts), batch_size):
