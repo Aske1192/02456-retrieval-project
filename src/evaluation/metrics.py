@@ -46,6 +46,3 @@ def Evaluate(relevancies: list[list[bool]], queries: list[Query]):
     scores['MRR'] = total_MRR / n_queries
     
     return scores
-=======
-    return scores
->>>>>>> 2c06ea8 (working training codebase)
