@@ -1,5 +1,7 @@
 from src.data_utils.document import Document
 import torch
+import random
+
 class DocumentDataset:
     def __init__(self, documents: list[dict]) -> None:
         self.documents: list[Document] = self.__BuildDocuments(documents)
@@ -31,17 +33,13 @@ class DPRTrainingDataset(torch.utils.data.Dataset):
             if isinstance(positive_texts, str):
                 positive_texts = [positive_texts]
 
-            # Use one positive passage per query for this first version.
-            positive_text = next(
-                (
-                    text for text in positive_texts
-                    if isinstance(text, str) and text.strip()
-                ),
-                None,
-            )
+            positives = [
+                text for text in positive_texts
+                if isinstance(text, str) and text.strip()
+            ]
 
-            if positive_text is not None:
-                self.rows.append((query, positive_text))
+            if positives:
+                self.rows.append((query, positives))
 
         self.tokenizer = tokenizer
         self.max_length = max_length
@@ -51,6 +49,9 @@ class DPRTrainingDataset(torch.utils.data.Dataset):
 
     def __getitem__(self, index):
         query, positive_passage = self.rows[index]
+
+        # A new random positive each epoch, so the model sees all of them over time.
+        positive_passage = random.choice(positive_passage)
 
         query_tokens = self.tokenizer(
             query,
