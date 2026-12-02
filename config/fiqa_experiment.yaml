@@ -4,7 +4,7 @@ defaults:
   - retriever: tf_idf
   - model: encoder
 
-device: cpu
+device: mps
 base_path: "."
 top_k: 10 # best model should be tested with differen values of k, for example 1, 5, 10, 100
 

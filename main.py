@@ -19,7 +19,7 @@ def encode_passages(
     tokenizer,
     max_length,
     device,
-    batch_size=32,
+    batch_size=64,
 ):
     encoder.eval()
     embedding_batches = []
@@ -104,7 +104,7 @@ def main(cfg):
 
     train_loader = DataLoader(
         dpr_dataset,
-        batch_size=64,
+        batch_size=32,
         shuffle=True,
     )
 
@@ -137,7 +137,7 @@ def main(cfg):
             tokenizer=tokenizer,
             max_length=cfg.model.max_len,
             device=device,
-            batch_size=32,
+            batch_size=64,
         )
 
         validation_relevancies = retrieveQueryAndGetRelevancies(
@@ -193,7 +193,7 @@ def main(cfg):
         train_loader=train_loader,
         num_epochs=num_epochs,
         epoch_end_callback=validate_after_epoch,
-        learning_rate=1e-4,
+        learning_rate=2e-4,
         device=device,
     )
 

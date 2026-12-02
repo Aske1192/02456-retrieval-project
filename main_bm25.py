@@ -1,6 +1,7 @@
 import hydra
 from src.data_utils.corpus import Corpus
 from src.retrievers.bm25 import BM25
+from src.retrievers.tf_idf import TFIDF
 from src.data_utils.query import Query
 from src.retrievers.utils import retrieveQueryAndGetRelevancies
 from src.evaluation.metrics import Evaluate
@@ -31,7 +32,8 @@ def main(cfg):
                     ]
     
     ### Initialize TF-IDF class
-    bm25 = BM25(documents=corpus.all_documents)
+    #bm25 = BM25(documents=corpus.all_documents)
+    bm25 = TFIDF(documents=corpus.all_documents) # quick and dirty way of switching between models
     
     ### Retrieve top-k relevant queries
     bm25_train_relevancies = retrieveQueryAndGetRelevancies(bm25, train_queries, k=cfg.top_k)
